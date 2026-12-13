@@ -42,8 +42,8 @@ impl AppState {
     }
 
     fn start_loop(self: &mut AppState) -> Result<(), Box<dyn std::error::Error>> {
-        Self::prepare_screen()?;
         let _guard = guard::TerminalGuard {};
+        Self::prepare_screen()?;
 
         clear_screen();
 
@@ -56,7 +56,8 @@ impl AppState {
             let poller = crate::event_poller::EventPoller::new();
 
             while Instant::now() < refresh_end_time && !self.quit_requested {
-                match poller.poll_events_for(self, Instant::now() - refresh_end_time) {
+                let remaining = refresh_end_time.saturating_duration_since(Instant::now());
+                match poller.poll_events_for(self, remaining) {
                     event_poller::PollResult::Quit => self.request_quit(),
                     event_poller::PollResult::RefreshStepUp => {
                         self.refresh_interval.step_up();
@@ -75,7 +76,7 @@ impl AppState {
                     _ => (),
                 }
             }
-            
+
             self.refresh_stats();
             crate::gui::render(&self.stats, self)?;
         }
