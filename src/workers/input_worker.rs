@@ -1,95 +1,87 @@
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread::JoinHandle,
+    io,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 
-use crate::{app::AppEvent, event_loop::shared_scheduler};
-
-use std::time::Duration;
-
-use crossterm::event::{self, Event, KeyEventKind, KeyModifiers};
-
-#[derive(Clone)]
-struct InputWorkerData {
-    stop_requested: std::sync::Arc<AtomicBool>,
-    event_poll_interval: Duration,
-    event_loop: Arc<shared_scheduler::SharedScheduler<AppEvent>>,
-}
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crate::{app::AppEvent, event_loop::shared_scheduler::SharedScheduler};
 
 pub struct InputWorker {
-    data: InputWorkerData,
+    scheduler: Arc<SharedScheduler<AppEvent>>,
+    stop_requested: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl InputWorker {
-    pub fn new(event_loop: Arc<shared_scheduler::SharedScheduler<AppEvent>>) -> Self {
+    pub fn new(scheduler: Arc<SharedScheduler<AppEvent>>) -> Self {
         Self {
-            data: InputWorkerData {
-                stop_requested: Default::default(),
-                event_poll_interval: Duration::from_millis(100),
-                event_loop,
-            },
+            scheduler,
+            stop_requested: Arc::new(AtomicBool::new(false)),
             worker: None,
         }
     }
 
-    pub fn running(&self) -> bool {
-        self.worker.as_ref().is_some_and(|w| !w.is_finished())
-    }
-
-    pub fn start(&mut self) {
-        if let Some(worker) = self.worker.as_ref() {
-            if !worker.is_finished() {
-                return;
-            }
+    pub fn start(&mut self) -> io::Result<()> {
+        if self.worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
+            return Ok(());
         }
+        self.stop();
+        self.stop_requested.store(false, Ordering::Relaxed);
+        let stop_requested = Arc::clone(&self.stop_requested);
+        let scheduler = Arc::clone(&self.scheduler);
 
-        let data = self.data.clone();
-
-        self.worker = Some(std::thread::spawn(move || {
-            while !data.stop_requested.load(Ordering::Acquire) {
-                let Ok(has_event) = event::poll(data.event_poll_interval) else {
-                    continue;
-                };
-
-                if !has_event {
-                    continue;
+        self.worker = Some(thread::Builder::new()
+            .name("minitop-input".into())
+            .spawn(move || {
+                while !stop_requested.load(Ordering::Relaxed) {
+                    let input = match read_event() {
+                        Ok(input) => input,
+                        Err(error) => {
+                            let _ = scheduler.post(AppEvent::InputError(error));
+                            break;
+                        }
+                    };
+                    if let Some(input) = input {
+                        if scheduler.post(input).is_none() {
+                            break;
+                        }
+                    }
                 }
-
-                let Ok(key) = event::read() else {
-                    continue;
-                };
-
-                match key {
-                    Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
-                        event::KeyCode::Char('q') => _ = data.event_loop.post(AppEvent::Quit),
-                        event::KeyCode::Char('c')
-                            if key.modifiers.contains(KeyModifiers::CONTROL) =>
-                        {
-                            _ = data.event_loop.post(AppEvent::Quit)
-                        }
-                        event::KeyCode::Char('p') => {
-                            _ = data.event_loop.post(AppEvent::PauseContinue)
-                        }
-                        event::KeyCode::Up => {
-                            _ = data.event_loop.post(AppEvent::RefreshStepUp)
-                        }
-                        event::KeyCode::Down => {
-                            _ = data.event_loop.post(AppEvent::RefreshStepDown)
-                        }
-                        _ => continue,
-                    },
-
-                    _ => continue,
-                }
-            }
-        }));
+            })?);
+        Ok(())
     }
 
-    fn stop(&mut self) {
-        self.data.stop_requested.store(true, Ordering::Release);
+    pub fn stop(&mut self) {
+        self.stop_requested.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
+}
+
+impl Drop for InputWorker {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn read_event() -> io::Result<Option<AppEvent>> {
+    if !event::poll(Duration::from_millis(100))? {
+        return Ok(None);
+    }
+    let input = match event::read()? {
+        Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+            KeyCode::Char('q') => Some(AppEvent::Quit),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(AppEvent::Quit),
+            KeyCode::Char('p') => Some(AppEvent::PauseContinue),
+            KeyCode::Up => Some(AppEvent::RefreshStepUp),
+            KeyCode::Down => Some(AppEvent::RefreshStepDown),
+            _ => None,
+        },
+        Event::Resize(_, _) => Some(AppEvent::Render),
+        _ => None,
+    };
+    Ok(input)
 }

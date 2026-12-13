@@ -1,5 +1,7 @@
-
-use std::{io::{self, Write}, time::Duration};
+use std::{
+    io::{self, Write},
+    time::Duration,
+};
 
 use sysinfo::{Cpu, System};
 
@@ -81,8 +83,12 @@ fn render_cpu(stats: &System) {
 }
 
 fn render_hints(app: &AppState) {
-  tprintln!("{}", "-".repeat(20));
-  tprintln!("[Q] Quit | [P] Pause | ↑ Increase rate | ↓ Decrease rate | Refresh rate: {} ms", app.refresh_interval().as_millis());
+    tprintln!("{}", "-".repeat(20));
+    tprintln!(
+        "[Q] Quit | [P] {} | ↑ Increase rate | ↓ Decrease rate | Refresh rate: {} ms",
+        if app.paused() { "Continue" } else { "Pause" },
+        app.refresh_interval().as_millis()
+    );
 }
 
 pub fn render(stats: &System, app: &AppState) -> io::Result<()> {
