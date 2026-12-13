@@ -2,13 +2,9 @@ mod control;
 mod gui;
 mod guard;
 mod app;
-mod event_poller;
 mod refresh_interval;
-
-use std::{
-    io::self,
-    thread::sleep,
-};
+mod event_loop;
+mod workers;
 
 use crate::app::AppState;
 

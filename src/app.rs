@@ -1,39 +1,53 @@
-use std::ops::Not;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sysinfo::System;
 
 use crate::control::clear_screen;
-use crate::event_poller;
 use crate::guard;
 use crate::refresh_interval::RefreshInterval;
+use crate::event_loop::shared_scheduler;
+use crate::workers::input_worker::InputWorker;
 
 use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, enable_raw_mode},
 };
 
-enum Event {}
+pub(crate) enum AppEvent {
+    Quit,
+    PauseContinue,
+    RefreshStepUp,
+    RefreshStepDown,
+    RefreshStats,
+    Render,
+}
 
 pub struct AppState {
+    event_loop: Arc<shared_scheduler::SharedScheduler<AppEvent>>,
     stats: System,
     refresh_interval: RefreshInterval,
     paused: bool,
     quit_requested: bool,
+    input_worker: InputWorker
 }
 
 impl Default for AppState {
     fn default() -> Self {
+        let event_loop: Arc<shared_scheduler::SharedScheduler<AppEvent>> = Arc::new(shared_scheduler::SharedScheduler::default());
         Self {
+            event_loop: Default::default(),
             stats: Default::default(),
             refresh_interval: Default::default(),
             paused: false,
             quit_requested: false,
+            input_worker: InputWorker::new(event_loop)
         }
     }
 }
 
 impl AppState {
     pub fn exec(self: &mut AppState) -> Result<(), Box<dyn std::error::Error>> {
+        self.input_worker.start();
         self.start_loop()
     }
 
@@ -52,6 +66,8 @@ impl AppState {
         crate::gui::render(&self.stats, self)?;
 
         while !self.quit_requested {
+            self.event_loop.next_event();
+
             let refresh_end_time = Instant::now() + self.refresh_interval();
             let poller = crate::event_poller::EventPoller::new();
 
