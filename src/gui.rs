@@ -3,6 +3,9 @@ use std::{
     time::Duration,
 };
 
+use ratatui::{
+    layout::{Constraint, Layout, Rect}, macros::ratatui_core, style::{Color, Style}, text::Line, widgets::{Block, BorderType, Gauge, Paragraph},
+};
 use sysinfo::{Cpu, System};
 
 use crate::{app::AppState, control::*, tprintln};
@@ -31,13 +34,13 @@ fn progress_bar(value: f32, width: usize) -> String {
         _ => RED,
     };
 
-    format!(
+    return format!(
         "{}{}{}{}",
         color,
         "█".repeat(filled),
         RESET,
         "░".repeat(width - filled)
-    )
+    );
 }
 
 fn print_title(title: &str) {
@@ -58,15 +61,75 @@ fn print_usage(label: &str, percentage: f32) {
 // Statistics rendering
 // ─────────────────────────────────────
 
-fn render_memory(stats: &System) {
+fn render_memory(frame: &mut ratatui::Frame, memory_area: Rect, stats: &System) {
     let total = stats.total_memory() as f64;
     let used = stats.used_memory() as f64;
     let available = stats.available_memory() as f64;
 
-    tprintln!("Total RAM: {:.2} GiB", total * TO_GIB);
-    tprintln!("Used RAM: {:.2} GiB", used * TO_GIB);
-    tprintln!("Available RAM: {:.2} GiB", available * TO_GIB);
-    tprintln!("Memory usage: {:.2} %", used / total * 100.0);
+    let memory_block = Block::bordered()
+        .style(Style::new().white())
+        .border_type(ratatui::widgets::BorderType::Rounded);
+
+    let inner_area = memory_block.inner(memory_area);
+
+    let [text_area, gauge_area] = Layout::vertical([Constraint::Length(6), Constraint::Max(8)])
+        .areas(inner_area.clone());
+
+    let mut lines = Vec::new();
+    lines.push(Line::from("Memory").style(Style::new().light_cyan()));
+    lines.push(Line::from(format!("Total RAM: {:.2} GiB", total * TO_GIB)));
+    lines.push(Line::from(format!("Used RAM: {:.2} GiB", used * TO_GIB)));
+    lines.push(Line::from(format!(
+        "Available RAM: {:.2} GiB",
+        available * TO_GIB
+    )));
+    lines.push(Line::from(format!(
+        "Memory usage: {:.2} %",
+        used / total * 100.0
+    )));
+
+    let header = Paragraph::new(lines);
+
+    frame.render_widget(memory_block, memory_area);
+    frame.render_widget(header, text_area);
+
+    let gauge = Gauge::default()
+        .block(Block::bordered()
+            .border_type(BorderType::Rounded)
+            .title("Usage"))
+        .gauge_style(Style::default().fg(Color::Green))
+        .ratio(used / total)
+        .label(format!("Memory usage: {:.2} %", used / total * 100.0));
+    frame.render_widget(gauge, gauge_area);
+
+    // tprintln!("Total RAM: {:.2} GiB", total * TO_GIB);
+    // tprintln!("Used RAM: {:.2} GiB", used * TO_GIB);
+    // tprintln!("Available RAM: {:.2} GiB", available * TO_GIB);
+    // tprintln!("Memory usage: {:.2} %", used / total * 100.0);
+}
+
+fn render_header(frame: &mut ratatui::Frame, header_area: Rect, app: &AppState) {
+    let [left_area, right_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(header_area);
+
+    let title = Paragraph::new("MINITOP v0.2").style(Style::new().light_cyan());
+    frame.render_widget(title, left_area);
+
+    let (status_text, status_style) = if app.paused() {
+        ("● Paused", Style::new().light_yellow())
+    } else {
+        ("● Running", Style::new().light_green())
+    };
+
+    let status = Paragraph::new(status_text)
+        .style(status_style)
+        .alignment(ratatui::layout::HorizontalAlignment::Right);
+    frame.render_widget(status, right_area);
+
+    // tprintln!("Total RAM: {:.2} GiB", total * TO_GIB);
+    // tprintln!("Used RAM: {:.2} GiB", used * TO_GIB);
+    // tprintln!("Available RAM: {:.2} GiB", available * TO_GIB);
+    // tprintln!("Memory usage: {:.2} %", used / total * 100.0);
 }
 
 fn render_cpu(stats: &System) {
@@ -91,16 +154,58 @@ fn render_hints(app: &AppState) {
     );
 }
 
-pub fn render(stats: &System, app: &AppState) -> io::Result<()> {
-    move_to_top_left_corner();
+struct Areas {
+    header: Rect,
+    body: Rect,
+    footer: Rect,
+}
 
-    print_title("MINITOP");
+fn split_main_layout(area: Rect) -> Areas {
+    let [header, body, footer] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Min(0),
+        Constraint::Length(0),
+    ])
+    .areas(area.inner(ratatui::layout::Margin {
+        horizontal: 2,
+        vertical: 2,
+    }));
 
-    render_memory(stats);
-    tprintln!();
-    render_cpu(stats);
+    Areas {
+        header,
+        body,
+        footer,
+    }
+}
 
-    render_hints(app);
+fn draw(frame: &mut ratatui::Frame, stats: &System, app: &AppState) {
+    let areas = split_main_layout(frame.area());
 
-    io::stdout().flush()
+    let [memory, cpu] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .areas(areas.body);
+
+    render_header(frame, areas.header, app);
+    render_memory(frame, memory, stats);
+}
+
+pub fn render(
+    terminal: &mut ratatui::prelude::Terminal<ratatui::prelude::CrosstermBackend<io::Stdout>>,
+    stats: &System,
+    app: &AppState,
+) -> io::Result<()> {
+    terminal.draw(|frame: &mut ratatui::Frame<'_>| draw(&mut *frame, stats, app))?;
+
+    Ok(())
+    // move_to_top_left_corner();
+
+    // print_title("MINITOP");
+
+    // render_memory(stats);
+    // tprintln!();
+    // render_cpu(stats);
+
+    // render_hints(app);
+
+    // io::stdout().flush()
 }

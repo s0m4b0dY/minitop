@@ -4,7 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::{execute, terminal::{EnterAlternateScreen, enable_raw_mode}};
+use crossterm::{
+    execute,
+    terminal::{EnterAlternateScreen, enable_raw_mode},
+};
 use sysinfo::System;
 
 use crate::{
@@ -33,14 +36,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn exec(&mut self) -> Result<(), Box<dyn Error>> {
-        // Drop order: input worker, event loop, terminal guard.
-        // This keeps terminal input in raw mode until the input thread stops.
-        let _guard = TerminalGuard;
-        enable_raw_mode()?;
-        execute!(io::stdout(), EnterAlternateScreen)?;
-        clear_screen();
-
+    pub fn exec(&mut self) -> io::Result<()> {
         let event_loop = EventLoop::<AppEvent>::new()?;
         let scheduler = event_loop.handle();
         let mut input_worker = InputWorker::new(event_loop.handle());
@@ -57,51 +53,57 @@ impl AppState {
         self.paused
     }
 
-    fn start_loop(&mut self, scheduler: &SharedScheduler<AppEvent>) -> Result<(), Box<dyn Error>> {
-        self.paused = false;
-        self.refresh_stats(); // First CPU sample establishes the baseline.
-        let _ = scheduler.post(AppEvent::Render);
-        let mut refresh_id = scheduler.schedule_after(self.refresh_interval(), AppEvent::RefreshStats);
+    fn start_loop(&mut self, scheduler: &SharedScheduler<AppEvent>) -> io::Result<()> {
+        ratatui::run(|terminal| -> io::Result<()> {
+            self.paused = false;
+            self.refresh_stats(); // First CPU sample establishes the baseline.
+            let _ = scheduler.post(AppEvent::Render);
+            let mut refresh_id =
+                scheduler.schedule_after(self.refresh_interval(), AppEvent::RefreshStats);
 
-        while let Some(event) = scheduler.next_event() {
-            match event {
-                AppEvent::Quit => break,
-                AppEvent::InputError(error) => return Err(error.into()),
-                AppEvent::Render => crate::gui::render(&self.stats, self)?,
-                AppEvent::RefreshStats => {
-                    refresh_id = None;
-                    if !self.paused {
-                        self.refresh_stats();
-                        let _ = scheduler.post(AppEvent::Render);
-                        refresh_id = scheduler.schedule_after(self.refresh_interval(), AppEvent::RefreshStats);
-                    }
-                }
-                AppEvent::PauseContinue => {
-                    self.paused = !self.paused;
-                    if self.paused {
-                        if let Some(id) = refresh_id.take() {
-                            let _ = scheduler.cancel(id);
+            while let Some(event) = scheduler.next_event() {
+                match event {
+                    AppEvent::Quit => break,
+                    AppEvent::InputError(error) => return Err(error),
+                    AppEvent::Render => crate::gui::render(terminal, &self.stats, self)?,
+                    AppEvent::RefreshStats => {
+                        refresh_id = None;
+                        if !self.paused {
+                            self.refresh_stats();
+                            let _ = scheduler.post(AppEvent::Render);
+                            refresh_id = scheduler
+                                .schedule_after(self.refresh_interval(), AppEvent::RefreshStats);
                         }
-                    } else {
-                        refresh_id = scheduler.schedule_after(self.refresh_interval(), AppEvent::RefreshStats);
                     }
-                    let _ = scheduler.post(AppEvent::Render);
-                }
-                event @ (AppEvent::RefreshStepUp | AppEvent::RefreshStepDown) => {
-                    match event {
-                        AppEvent::RefreshStepUp => self.refresh_interval.step_up(),
-                        AppEvent::RefreshStepDown => self.refresh_interval.step_down(),
-                        _ => unreachable!(),
+                    AppEvent::PauseContinue => {
+                        self.paused = !self.paused;
+                        if self.paused {
+                            if let Some(id) = refresh_id.take() {
+                                let _ = scheduler.cancel(id);
+                            }
+                        } else {
+                            refresh_id = scheduler
+                                .schedule_after(self.refresh_interval(), AppEvent::RefreshStats);
+                        }
+                        let _ = scheduler.post(AppEvent::Render);
                     }
-                    if let Some(id) = refresh_id {
-                        let changed = scheduler.reschedule(id, Instant::now() + self.refresh_interval());
-                        debug_assert!(changed, "Pending refresh event missing");
+                    event @ (AppEvent::RefreshStepUp | AppEvent::RefreshStepDown) => {
+                        match event {
+                            AppEvent::RefreshStepUp => self.refresh_interval.step_up(),
+                            AppEvent::RefreshStepDown => self.refresh_interval.step_down(),
+                            _ => unreachable!(),
+                        }
+                        if let Some(id) = refresh_id {
+                            let changed =
+                                scheduler.reschedule(id, Instant::now() + self.refresh_interval());
+                            debug_assert!(changed, "Pending refresh event missing");
+                        }
+                        let _ = scheduler.post(AppEvent::Render);
                     }
-                    let _ = scheduler.post(AppEvent::Render);
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn refresh_stats(&mut self) {

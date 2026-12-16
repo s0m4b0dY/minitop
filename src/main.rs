@@ -6,13 +6,15 @@ mod refresh_interval;
 mod event_loop;
 mod workers;
 
+use std::io;
+
 use crate::app::AppState;
 
 // ─────────────────────────────────────
 // Application
 // ─────────────────────────────────────
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> io::Result<()> {
     let mut app = AppState::default();
 
     app.exec()
