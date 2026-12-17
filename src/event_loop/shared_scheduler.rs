@@ -144,13 +144,4 @@ impl<E> SharedScheduler<E> {
         // Drop user payloads outside the lock.
         drop((scheduled, ready));
     }
-
-    pub fn len(&self) -> usize {
-        let state = self.state.lock().unwrap();
-        state.scheduled.len() + state.ready.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
 }

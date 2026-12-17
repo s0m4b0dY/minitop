@@ -1,19 +1,13 @@
 use std::{
-    error::Error,
     io,
     time::{Duration, Instant},
 };
 
-use crossterm::{
-    execute,
-    terminal::{EnterAlternateScreen, enable_raw_mode},
-};
 use sysinfo::System;
 
 use crate::{
-    control::clear_screen,
-    event_loop::{EventLoop, shared_scheduler::SharedScheduler},
-    guard::TerminalGuard,
+    event_loop::EventLoop,
+    gui,
     refresh_interval::RefreshInterval,
     workers::input_worker::InputWorker,
 };
@@ -37,27 +31,19 @@ pub struct AppState {
 
 impl AppState {
     pub fn exec(&mut self) -> io::Result<()> {
-        let event_loop = EventLoop::<AppEvent>::new()?;
-        let scheduler = event_loop.handle();
-        let mut input_worker = InputWorker::new(event_loop.handle());
-        input_worker.start()?;
-
-        self.start_loop(&scheduler)
-    }
-
-    pub fn refresh_interval(&self) -> Duration {
-        self.refresh_interval.duration()
-    }
-
-    pub fn paused(&self) -> bool {
-        self.paused
-    }
-
-    fn start_loop(&mut self, scheduler: &SharedScheduler<AppEvent>) -> io::Result<()> {
         ratatui::run(|terminal| -> io::Result<()> {
+            // Start input only after raw mode and the alternate screen are active.
+            // On return (including I/O errors), the worker is joined before restoration.
+            let event_loop = EventLoop::<AppEvent>::new()?;
+            let scheduler = event_loop.handle();
+            let mut input_worker = InputWorker::new(event_loop.handle());
+            input_worker.start()?;
+
             self.paused = false;
             self.refresh_stats(); // First CPU sample establishes the baseline.
             let _ = scheduler.post(AppEvent::Render);
+            // At most one refresh is pending; its ID lets pause and interval changes
+            // affect it even after the timer thread has promoted it to the ready queue.
             let mut refresh_id =
                 scheduler.schedule_after(self.refresh_interval(), AppEvent::RefreshStats);
 
@@ -65,7 +51,9 @@ impl AppState {
                 match event {
                     AppEvent::Quit => break,
                     AppEvent::InputError(error) => return Err(error),
-                    AppEvent::Render => crate::gui::render(terminal, &self.stats, self)?,
+                    AppEvent::Render => {
+                        terminal.draw(|frame| gui::render(frame, self))?;
+                    }
                     AppEvent::RefreshStats => {
                         refresh_id = None;
                         if !self.paused {
@@ -104,6 +92,18 @@ impl AppState {
             }
             Ok(())
         })
+    }
+
+    pub(crate) fn stats(&self) -> &System {
+        &self.stats
+    }
+
+    pub fn refresh_interval(&self) -> Duration {
+        self.refresh_interval.duration()
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
     }
 
     fn refresh_stats(&mut self) {
