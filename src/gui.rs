@@ -4,7 +4,11 @@ use std::{
 };
 
 use ratatui::{
-    layout::{Constraint, Layout, Rect}, macros::ratatui_core, style::{Color, Style}, text::Line, widgets::{Block, BorderType, Gauge, Paragraph},
+    layout::{Constraint, Layout, Rect},
+    macros::ratatui_core,
+    style::{Color, Style},
+    text::Line,
+    widgets::{Block, BorderType, Gauge, Paragraph},
 };
 use sysinfo::{Cpu, System};
 
@@ -72,35 +76,41 @@ fn render_memory(frame: &mut ratatui::Frame, memory_area: Rect, stats: &System) 
 
     let inner_area = memory_block.inner(memory_area);
 
-    let [text_area, gauge_area] = Layout::vertical([Constraint::Length(6), Constraint::Max(8)])
-        .areas(inner_area.clone());
+    let [text_area, gauge_area_with_text] =
+        Layout::vertical([Constraint::Length(6), Constraint::Max(8)]).areas(inner_area.clone());
 
     let mut lines = Vec::new();
     lines.push(Line::from("Memory").style(Style::new().light_cyan()));
-    lines.push(Line::from(format!("Total RAM: {:.2} GiB", total * TO_GIB)));
-    lines.push(Line::from(format!("Used RAM: {:.2} GiB", used * TO_GIB)));
-    lines.push(Line::from(format!(
-        "Available RAM: {:.2} GiB",
-        available * TO_GIB
-    )));
-    lines.push(Line::from(format!(
-        "Memory usage: {:.2} %",
-        used / total * 100.0
-    )));
+    lines.push(Line::from(format!("{:15} {:5.2} GiB", "Total RAM:", total * TO_GIB)));
+    lines.push(Line::from(format!("{:15} {:5.2} GiB", "Used RAM:", used * TO_GIB)));
+    lines.push(Line::from(format!("{:15} {:5.2} GiB", "Available RAM:", available * TO_GIB)));
+    lines.push(Line::from(format!("{:15} {:5.2} %", "Memory usage:", used / total * 100.0)));
 
     let header = Paragraph::new(lines);
 
     frame.render_widget(memory_block, memory_area);
     frame.render_widget(header, text_area);
 
+    let [gauge_area, _, gauge_text_area] =
+        Layout::vertical([Constraint::Length(2), Constraint::Length(1), Constraint::Length(1)])
+            .areas(gauge_area_with_text);
+    let ratio = used / total;
+    let color = if ratio < 70.0 {
+        Color::LightCyan
+    } else if ratio < 90.0 {
+        Color::Yellow
+    } else {
+        Color::Red
+    };
     let gauge = Gauge::default()
-        .block(Block::bordered()
-            .border_type(BorderType::Rounded)
-            .title("Usage"))
-        .gauge_style(Style::default().fg(Color::Green))
-        .ratio(used / total)
-        .label(format!("Memory usage: {:.2} %", used / total * 100.0));
+        .gauge_style(Style::default().fg(color).bg(Color::DarkGray))
+        .label("")
+        .ratio(used / total);
     frame.render_widget(gauge, gauge_area);
+
+    let gauge_text = Paragraph::new(format!("{:.2} %", used / total * 100.0))
+        .alignment(ratatui::layout::HorizontalAlignment::Center);
+    frame.render_widget(gauge_text, gauge_text_area);
 
     // tprintln!("Total RAM: {:.2} GiB", total * TO_GIB);
     // tprintln!("Used RAM: {:.2} GiB", used * TO_GIB);
