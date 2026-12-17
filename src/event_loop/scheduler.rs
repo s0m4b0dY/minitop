@@ -71,8 +71,4 @@ impl<E> Scheduler<E> {
             .expect("Scheduler invariant violated: missing deadline entry");
         Some((id, event))
     }
-
-    pub fn len(&self) -> usize {
-        self.scheduled.len()
-    }
 }

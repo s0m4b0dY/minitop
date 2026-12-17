@@ -1,19 +1,13 @@
-mod control;
-mod gui;
-mod guard;
 mod app;
-mod refresh_interval;
 mod event_loop;
+mod gui;
+mod refresh_interval;
 mod workers;
+
+use std::io;
 
 use crate::app::AppState;
 
-// ─────────────────────────────────────
-// Application
-// ─────────────────────────────────────
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = AppState::default();
-
-    app.exec()
+fn main() -> io::Result<()> {
+    AppState::default().exec()
 }
