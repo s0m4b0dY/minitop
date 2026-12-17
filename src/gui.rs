@@ -6,9 +6,9 @@ use std::{
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     macros::ratatui_core,
-    style::{Color, Style},
+    style::{Color, Style, Stylize},
     text::Line,
-    widgets::{Block, BorderType, Gauge, Paragraph},
+    widgets::{Block, BorderType, Borders, Gauge, Paragraph},
 };
 use sysinfo::{Cpu, System};
 
@@ -81,19 +81,38 @@ fn render_memory(frame: &mut ratatui::Frame, memory_area: Rect, stats: &System) 
 
     let mut lines = Vec::new();
     lines.push(Line::from("Memory").style(Style::new().light_cyan()));
-    lines.push(Line::from(format!("{:15} {:5.2} GiB", "Total RAM:", total * TO_GIB)));
-    lines.push(Line::from(format!("{:15} {:5.2} GiB", "Used RAM:", used * TO_GIB)));
-    lines.push(Line::from(format!("{:15} {:5.2} GiB", "Available RAM:", available * TO_GIB)));
-    lines.push(Line::from(format!("{:15} {:5.2} %", "Memory usage:", used / total * 100.0)));
+    lines.push(Line::from(format!(
+        "{:15} {:5.2} GiB",
+        "Total RAM:",
+        total * TO_GIB
+    )));
+    lines.push(Line::from(format!(
+        "{:15} {:5.2} GiB",
+        "Used RAM:",
+        used * TO_GIB
+    )));
+    lines.push(Line::from(format!(
+        "{:15} {:5.2} GiB",
+        "Available RAM:",
+        available * TO_GIB
+    )));
+    lines.push(Line::from(format!(
+        "{:15} {:5.2} %",
+        "Memory usage:",
+        used / total * 100.0
+    )));
 
     let header = Paragraph::new(lines);
 
     frame.render_widget(memory_block, memory_area);
     frame.render_widget(header, text_area);
 
-    let [gauge_area, _, gauge_text_area] =
-        Layout::vertical([Constraint::Length(2), Constraint::Length(1), Constraint::Length(1)])
-            .areas(gauge_area_with_text);
+    let [gauge_area, _, gauge_text_area] = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(gauge_area_with_text);
     let ratio = used / total;
     let color = if ratio < 70.0 {
         Color::LightCyan
@@ -111,11 +130,6 @@ fn render_memory(frame: &mut ratatui::Frame, memory_area: Rect, stats: &System) 
     let gauge_text = Paragraph::new(format!("{:.2} %", used / total * 100.0))
         .alignment(ratatui::layout::HorizontalAlignment::Center);
     frame.render_widget(gauge_text, gauge_text_area);
-
-    // tprintln!("Total RAM: {:.2} GiB", total * TO_GIB);
-    // tprintln!("Used RAM: {:.2} GiB", used * TO_GIB);
-    // tprintln!("Available RAM: {:.2} GiB", available * TO_GIB);
-    // tprintln!("Memory usage: {:.2} %", used / total * 100.0);
 }
 
 fn render_header(frame: &mut ratatui::Frame, header_area: Rect, app: &AppState) {
@@ -135,24 +149,121 @@ fn render_header(frame: &mut ratatui::Frame, header_area: Rect, app: &AppState) 
         .style(status_style)
         .alignment(ratatui::layout::HorizontalAlignment::Right);
     frame.render_widget(status, right_area);
-
-    // tprintln!("Total RAM: {:.2} GiB", total * TO_GIB);
-    // tprintln!("Used RAM: {:.2} GiB", used * TO_GIB);
-    // tprintln!("Available RAM: {:.2} GiB", available * TO_GIB);
-    // tprintln!("Memory usage: {:.2} %", used / total * 100.0);
 }
 
-fn render_cpu(stats: &System) {
-    print_usage("Total CPU", stats.global_cpu_usage());
+fn render_footer(frame: &mut ratatui::Frame, footer_area: Rect, app: &AppState) {
+    let [splitter_area, shortcuts_area] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(footer_area);
 
-    stats
-        .cpus()
-        .iter()
-        .map(Cpu::cpu_usage)
-        .enumerate()
-        .for_each(|(i, usage)| {
-            print_usage(&format!("CPU {}", i), usage);
-        });
+    frame.render_widget(
+        Block::new()
+            .borders(Borders::TOP)
+            .border_style(Style::new().fg(Color::DarkGray)),
+        splitter_area,
+    );
+
+    let text = format!(
+        "[Q] Quit | [P] {} | ↑ Increase rate | ↓ Decrease rate | Refresh rate: {} ms",
+        if app.paused() { "Continue" } else { "Pause" },
+        app.refresh_interval().as_millis()
+    );
+    
+    frame.render_widget(
+        Paragraph::new(text),
+        shortcuts_area,
+    );
+
+    // let title = Paragraph::new("MINITOP v0.2").style(Style::new().light_cyan());
+    // frame.render_widget(title, left_area);
+
+    // let (status_text, status_style) = if app.paused() {
+    //     ("● Paused", Style::new().light_yellow())
+    // } else {
+    //     ("● Running", Style::new().light_green())
+    // };
+
+    // let status = Paragraph::new(status_text)
+    //     .style(status_style)
+    //     .alignment(ratatui::layout::HorizontalAlignment::Right);
+    // frame.render_widget(status, right_area);
+}
+
+fn make_gauge(ratio: f64) -> Gauge<'static> {
+    let color = match ratio {
+        ..0.5 => Color::LightGreen,
+        ..0.7 => Color::Yellow,
+        _ => Color::Red,
+    };
+
+    Gauge::default()
+        .ratio(ratio)
+        .label("")
+        .gauge_style(Style::new().fg(color).bg(Color::DarkGray))
+}
+
+fn render_single_cpu(
+    frame: &mut ratatui::Frame,
+    cpu_label: &str,
+    ratio: f32,
+    cpu_area: &Rect,
+    percentage_label: Option<&str>,
+) {
+    let [left_label_area, gauge_area, _, right_label_area] = Layout::horizontal([
+        Constraint::Length(4),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(5),
+    ])
+    .areas(*cpu_area);
+
+    let text: String = format!("{:.0}%", ratio * 100.0);
+    frame.render_widget(Paragraph::new(cpu_label), left_label_area);
+    frame.render_widget(make_gauge(ratio.into()), gauge_area);
+    frame.render_widget(
+        Paragraph::new(percentage_label.unwrap_or(&text)),
+        right_label_area,
+    );
+}
+
+fn render_cpu(frame: &mut ratatui::Frame, cpu_area: Rect, stats: &System) {
+    let cpu_block = Block::bordered()
+        .style(Style::new().white())
+        .border_type(ratatui::widgets::BorderType::Rounded);
+
+    let inner_area = cpu_block.inner(cpu_area);
+
+    frame.render_widget(cpu_block, cpu_area);
+
+    let [header_area, total_cpu_area, cpus_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(stats.cpus().len() as u16),
+    ])
+    .areas(inner_area.clone());
+
+    frame.render_widget(
+        Line::from("CPU usage").style(Style::new().light_cyan()),
+        header_area,
+    );
+
+    let areas = Layout::vertical(std::iter::repeat_n(
+        Constraint::Length(1),
+        stats.cpus().len(),
+    ))
+    .split(cpus_area);
+
+    render_single_cpu(
+        frame,
+        "All",
+        stats.global_cpu_usage() / 100.0,
+        &total_cpu_area,
+        None,
+    );
+
+    for (i, (area, cpu)) in areas.iter().zip(stats.cpus().iter()).enumerate() {
+        let label = format!("C{}", i);
+        render_single_cpu(frame, &label, cpu.cpu_usage() / 100.0, &area, None);
+    }
 }
 
 fn render_hints(app: &AppState) {
@@ -172,9 +283,9 @@ struct Areas {
 
 fn split_main_layout(area: Rect) -> Areas {
     let [header, body, footer] = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(0),
+        Constraint::Length(2),
     ])
     .areas(area.inner(ratatui::layout::Margin {
         horizontal: 2,
@@ -197,6 +308,8 @@ fn draw(frame: &mut ratatui::Frame, stats: &System, app: &AppState) {
 
     render_header(frame, areas.header, app);
     render_memory(frame, memory, stats);
+    render_cpu(frame, cpu, stats);
+    render_footer(frame, areas.footer, app);
 }
 
 pub fn render(
